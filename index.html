@@ -1,0 +1,172 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Day Builder — Ultra</title>
+  <style>
+    body{font:16px/1.4 sans-serif;margin:0;padding:12px;background:#111;color:#eee}
+    h1{font-size:20px;margin:0 0 8px}
+    .row{display:flex;gap:10px;flex-wrap:wrap}
+    .box{border:1px solid #333;border-radius:8px;padding:10px;flex:1 1 320px;background:#181818}
+    label{font-size:12px;color:#bbb;display:block}
+    input,select,button{width:100%;padding:8px;border-radius:6px;border:1px solid #333;background:#0f0f0f;color:#eee}
+    .timeline-item{border:1px solid #333;border-radius:6px;padding:8px;margin:6px 0;display:flex;justify-content:space-between}
+    .muted{color:#bbb;font-size:12px}
+    .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+    .ok{color:#9f9}
+  </style>
+</head>
+<body>
+  <h1>AI Day Builder — Ultra</h1>
+  <div class="muted">If you can see items appearing below after you hit "Build", scripts are working.</div>
+  <div class="row">
+    <div class="box">
+      <b>Tasks</b>
+      <div class="muted" style="margin:6px 0">Add your tasks. Or just click "Load Template".</div>
+      <label>Title</label><input id="tTitle" placeholder="Gym / Cardio">
+      <label>Duration (min)</label><input id="tDur" type="number" value="45">
+      <label>Category</label>
+      <select id="tCat"><option>Health</option><option>Business</option><option>Home</option></select>
+      <label>Priority</label>
+      <select id="tPri"><option value="core">Core</option><option value="normal" selected>Normal</option><option value="low">Low</option></select>
+      <label>Flexible?</label>
+      <select id="tFlex"><option value="yes" selected>Yes</option><option value="no">No</option></select>
+      <label>Earliest (HH:MM)</label><input id="tEar" placeholder="06:00">
+      <label>Latest (HH:MM)</label><input id="tLat" placeholder="22:00">
+      <div class="btns">
+        <button id="add">Add Task</button>
+        <button id="tmpl">Load Template</button>
+      </div>
+      <div id="taskList" class="muted" style="margin-top:6px"></div>
+    </div>
+    <div class="box">
+      <b>Build</b>
+      <div class="btns">
+        <button id="build">Build / Rebuild</button>
+        <button id="late">I'm Late</button>
+        <button id="minimal">Save the Day</button>
+      </div>
+      <div class="muted" style="margin-top:6px">
+        Start <input id="dayStart" value="06:00" style="width:100px;display:inline-block">
+        End <input id="dayEnd" value="22:00" style="width:100px;display:inline-block">
+        Energy <select id="energy" style="width:120px;display:inline-block"><option value="high">High</option><option value="medium" selected>Medium</option><option value="low">Low</option></select>
+      </div>
+      <div id="msg" class="muted" style="margin:6px 0"></div>
+      <div id="timeline"></div>
+      <div id="wins" class="muted"></div>
+    </div>
+  </div>
+<script>
+const $=s=>document.querySelector(s); const $$=s=>Array.from(document.querySelectorAll(s));
+function pad(n){return String(n).padStart(2,'0')}
+function toMin(t){if(!t)return null;const [h,m]=t.split(":").map(Number);if(isNaN(h)||isNaN(m))return null;return h*60+m}
+function toHHMM(m){m=Math.max(0,Math.floor(m));return pad(Math.floor(m/60))+":"+pad(m%60)}
+function nowMin(){const d=new Date();return d.getHours()*60+d.getMinutes()}
+
+let tasks=[]; let late=0;
+const DEFAULT=[
+ {title:"Ruby Morning Walk + Feed",cat:"Home",dur:20,flex:"yes",pri:"core",ear:"06:30",lat:"10:00"},
+ {title:"Gym / Cardio",cat:"Health",dur:45,flex:"yes",pri:"core",ear:"06:00",lat:"12:00"},
+ {title:"PuffTuff Calls/Emails",cat:"Business",dur:60,flex:"yes",pri:"core",ear:"09:30",lat:"18:00"},
+ {title:"Finance Check / Payments",cat:"Business",dur:20,flex:"yes",pri:"normal",ear:"10:00",lat:"20:00"},
+ {title:"Meal Prep / Cook",cat:"Health",dur:30,flex:"yes",pri:"normal",ear:"12:00",lat:"20:00"},
+ {title:"Chores / Tidy",cat:"Home",dur:25,flex:"yes",pri:"normal",ear:"12:00",lat:"21:30"},
+ {title:"Social Post (Snap/RE)",cat:"Business",dur:10,flex:"yes",pri:"normal",ear:"11:00",lat:"21:00"},
+ {title:"Ruby Evening Walk + Meds",cat:"Home",dur:20,flex:"yes",pri:"core",ear:"17:00",lat:"21:30"},
+];
+
+function list(){
+  $("#taskList").innerHTML = tasks.map((t,i)=>`${i+1}. ${t.title} — ${t.dur}m • ${t.cat} • ${t.pri} • ${t.flex}`).join("<br>");
+}
+function add(){
+  const t={title:$("#tTitle").value||"Untitled", dur:parseInt($("#tDur").value||"15",10),
+    cat:$("#tCat").value, pri:$("#tPri").value, flex:$("#tFlex").value, ear:$("#tEar").value||"", lat:$("#tLat").value||""};
+  tasks.push(t); list();
+}
+
+function build(minimal=false){
+  const ds=toMin($("#dayStart").value||"06:00"), de=toMin($("#dayEnd").value||"22:00");
+  const startRef=Math.max(ds, nowMin()); const avail=Math.max(0,de-startRef);
+  const energy=$("#energy").value;
+  const tks=tasks.map((t,idx)=>{
+    let d=t.dur*(energy==='high'?1:energy==='medium'?0.9:0.8); d=Math.ceil(d);
+    return {...t,idx,dAdj:d, status:""};
+  });
+  // compression
+  const flexPool=tks.filter(x=>x.flex==='yes').reduce((s,x)=>s+x.dAdj,0);
+  let comp=0; if(late>0 && flexPool>0){comp=Math.min(0.4, late/Math.max(1,flexPool))}
+  for(const t of tks){
+    if(t.flex==='yes'){
+      const minDur=Math.ceil(t.dAdj*0.6);
+      const cDur=Math.ceil(t.dAdj*(1-comp));
+      t.dAdj=Math.max(minDur,cDur);
+      if(comp>0 && cDur<t.dur) t.status="compressed";
+    }
+  }
+  const pval=p=>p==="core"?0:p==="normal"?1:2;
+  const tight=t=>{const e=toMin(t.ear)||ds, l=toMin(t.lat)||de; return (l-e)}
+  tks.sort((a,b)=>{const pv=pval(a.pri)-pval(b.pri); if(pv) return pv; const tw=tight(a)-tight(b); if(tw) return tw; return a.idx-b.idx});
+
+  let cur=startRef; const placed=[]; const dropped=[];
+  for(const t of tks){
+    const e=Math.max(toMin(t.ear)||ds, startRef); const l=toMin(t.lat)||de; cur=Math.max(cur,e);
+    if(cur + t.dAdj > l || cur + t.dAdj > de){
+      if(t.pri==="low" || (!minimal && t.pri==="normal")){t.status="skipped"; dropped.push(t); continue;}
+      if(t.flex==='yes'){
+        const minDur=Math.ceil(t.dur*0.6);
+        t.dAdj=Math.max(minDur, Math.min(t.dAdj, Math.max(5,l-cur)));
+      }
+      if(cur + t.dAdj > l || cur + t.dAdj > de){t.status="skipped"; dropped.push(t); continue;}
+    }
+    const start=cur, end=start+t.dAdj;
+    placed.push({...t,start,end}); cur=end+2;
+  }
+
+  if(minimal){
+    const cats=(xs)=>({h:xs.some(x=>x.cat==="Health"),b:xs.some(x=>x.cat==="Business"),o:xs.some(x=>x.cat==="Home")})
+    const ess=[];
+    for(const name of ["Ruby Morning","Gym","Ruby Evening"]){
+      const hit=tks.find(t=>t.title.includes(name)); if(hit) ess.push(hit);
+    }
+    let {h,b,o}=cats(ess);
+    const need=[]; if(!h) need.push({title:"Micro Health",cat:"Health",dAdj:15,pri:"core",flex:"yes"});
+    if(!b) need.push({title:"Micro Money",cat:"Business",dAdj:15,pri:"core",flex:"yes"});
+    if(!o) need.push({title:"Micro Home",cat:"Home",dAdj:10,pri:"core",flex:"yes"});
+    let cur2=startRef; const rebuilt=[];
+    for(const t of [...ess,...need]){
+      const e=Math.max(toMin(t.ear)||ds, startRef); const l=toMin(t.lat)||de; cur2=Math.max(cur2,e);
+      const len=Math.min(t.dAdj||t.dur||15, l-cur2, de-cur2);
+      if(len>=5){rebuilt.push({...t,start:cur2,end:cur2+len,status:"compressed"}); cur2+=len+2;}
+    }
+    draw(rebuilt,[]); return;
+  }
+
+  draw(placed,dropped,avail);
+}
+
+function draw(placed,dropped,avail){
+  const tl=$("#timeline"); tl.innerHTML="";
+  placed.forEach(p=>{
+    const el=document.createElement("div"); el.className="timeline-item";
+    el.innerHTML=`<div>${p.status==="compressed"?"⚡":"✅"}</div>
+      <div><b>${p.title}</b><div class="muted">${p.cat} • ${p.pri}${p.flex==='yes'?' • flexible':''}</div></div>
+      <div>${toHHMM(p.start)}–${toHHMM(p.end)}</div>`;
+    tl.appendChild(el);
+  });
+  if(!placed.length){$("#timeline").innerHTML='<div class="muted">Nothing scheduled yet. Load template or add a task, then Build.</div>'}
+  const h=placed.some(x=>x.cat==="Health"), b=placed.some(x=>x.cat==="Business"), o=placed.some(x=>x.cat==="Home");
+  $("#wins").innerHTML = `Wins — Health: ${h?'✅':'❌'} • Money/Business: ${b?'✅':'❌'} • Home/Family: ${o?'✅':'❌'}`;
+  $("#msg").innerHTML = `<span class="ok">Built:</span> ${placed.length} blocks.`;
+}
+
+$("#add").onclick=()=>{add(); $("#tTitle").value=""; $("#tDur").value=45}
+$("#tmpl").onclick=()=>{tasks=[...DEFAULT]; list()}
+$("#build").onclick=()=>build(false)
+$("#minimal").onclick=()=>build(true)
+$("#late").onclick=()=>{const m=prompt("Minutes late?","30"); if(m!==null){late=Math.max(0,parseInt(m||"0",10)); build(false);}}
+
+(function init(){ tasks=[...DEFAULT]; list(); })();
+</script>
+</body>
+</html>
